@@ -1,34 +1,50 @@
 package demo.invoices.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import demo.invoices.domain.validation.ValidationException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** Reguły agregatu bez bazy i bez Springa. */
+/** Agregat i reguły płatności z fabryki, bez bazy i bez Springa. Limit gotówki 15 000,00. */
 class InvoiceTest {
 
+    private static final Instant ISSUED = Instant.parse("2026-12-01T10:00:00Z");
     private static final Instant NOW = Instant.parse("2026-12-15T10:00:00Z");
+    private static final InvoiceFactory FACTORY = new InvoiceFactory(new BigDecimal("15000.00"));
 
     // 2 × 100,00 netto + 23% = 246,00; 1 × 50,00 + 8% = 54,00; korekta -20,00; zapłacono 100,00 → saldo 180,00
-    private static Invoice invoice() {
-        return Invoice.restore(
+    private static Invoice smallInvoice() {
+        return FACTORY.restore(
                 1,
                 "FV/1",
                 "Klient",
-                NOW,
+                ISSUED,
                 List.of(
                         new InvoiceLine("A", new BigDecimal("2"), new BigDecimal("100.00"), new BigDecimal("23")),
                         new InvoiceLine("B", new BigDecimal("1"), new BigDecimal("50.00"), new BigDecimal("8"))),
-                List.of(new Payment(new BigDecimal("100.00"), "Przelew", NOW)),
-                List.of(new Correction("KOR/1", "Rabat", new BigDecimal("-20.00"), NOW)));
+                List.of(new Payment(new BigDecimal("100.00"), PaymentMethod.TRANSFER, ISSUED)),
+                List.of(new Correction("KOR/1", "Rabat", new BigDecimal("-20.00"), ISSUED)));
+    }
+
+    // 20 000,00 netto + 23% = 24 600,00 brutto - powyżej limitu gotówki
+    private static Invoice largeInvoice() {
+        return FACTORY.restore(
+                2,
+                "FV/2",
+                "Klient",
+                ISSUED,
+                List.of(new InvoiceLine("C", BigDecimal.ONE, new BigDecimal("20000.00"), new BigDecimal("23"))),
+                List.of(),
+                List.of());
     }
 
     @Test
     void balanceIsGrossPlusCorrectionsMinusPayments() {
-        var invoice = invoice();
+        var invoice = smallInvoice();
 
         assertThat(invoice.grossTotal()).isEqualByComparingTo("280.00");
         assertThat(invoice.paidTotal()).isEqualByComparingTo("100.00");
@@ -44,24 +60,67 @@ class InvoiceTest {
 
     @Test
     void paymentUpToBalanceIsRegisteredAndHandedToRepositoryOnce() {
-        var invoice = invoice();
+        var invoice = smallInvoice();
 
-        var result = invoice.registerPayment(new BigDecimal("180.00"), "Karta", NOW);
+        invoice.registerPayment(new BigDecimal("180.00"), PaymentMethod.CARD, NOW);
 
-        assertThat(result).isEqualTo(PaymentResult.REGISTERED);
         assertThat(invoice.balance()).isEqualByComparingTo("0.00");
-        assertThat(invoice.takeNewPayments()).singleElement().extracting(Payment::method).isEqualTo("Karta");
+        assertThat(invoice.takeNewPayments()).singleElement().extracting(Payment::method).isEqualTo(PaymentMethod.CARD);
         assertThat(invoice.takeNewPayments()).isEmpty();
     }
 
     @Test
-    void overpaymentAndNonPositiveAmountChangeNothing() {
-        var invoice = invoice();
+    void nonPositiveAmountIsRefused() {
+        var invoice = smallInvoice();
 
-        assertThat(invoice.registerPayment(new BigDecimal("180.01"), "Przelew", NOW)).isEqualTo(PaymentResult.OVERPAYMENT);
-        assertThat(invoice.registerPayment(BigDecimal.ZERO, "Przelew", NOW)).isEqualTo(PaymentResult.INVALID_AMOUNT);
-        assertThat(invoice.registerPayment(new BigDecimal("-1"), "Przelew", NOW)).isEqualTo(PaymentResult.INVALID_AMOUNT);
-        assertThat(invoice.balance()).isEqualByComparingTo("180.00");
+        assertRefused(invoice, BigDecimal.ZERO, PaymentMethod.TRANSFER, NOW, "większa od zera");
+        assertRefused(invoice, new BigDecimal("-1"), PaymentMethod.TRANSFER, NOW, "większa od zera");
+    }
+
+    @Test
+    void paymentBeforeTheInvoiceWasIssuedIsRefused() {
+        assertRefused(smallInvoice(), BigDecimal.TEN, PaymentMethod.TRANSFER, ISSUED.minusSeconds(1), "wcześniejsza niż wystawienie FV/1");
+    }
+
+    @Test
+    void overpaymentIsRefused() {
+        assertRefused(smallInvoice(), new BigDecimal("180.01"), PaymentMethod.TRANSFER, NOW, "przekracza saldo FV/1: 180.00");
+    }
+
+    @Test
+    void cashIsAcceptedForAnInvoiceUpToTheLimit() {
+        var invoice = smallInvoice();
+
+        invoice.registerPayment(new BigDecimal("50.00"), PaymentMethod.CASH, NOW);
+
+        assertThat(invoice.balance()).isEqualByComparingTo("130.00");
+    }
+
+    @Test
+    void cashIsRefusedForAnInvoiceAboveTheLimitButATransferIsNot() {
+        var invoice = largeInvoice();
+
+        assertRefused(invoice, new BigDecimal("100.00"), PaymentMethod.CASH, NOW, "wymagany przelew albo karta");
+        invoice.registerPayment(new BigDecimal("100.00"), PaymentMethod.TRANSFER, NOW);
+
+        assertThat(invoice.paidTotal()).isEqualByComparingTo("100.00");
+    }
+
+    @Test
+    void rulesRunInTheOrderTheFactoryListsThem() {
+        // Gotówka ponad saldo na dużej fakturze łamie dwie reguły. Reguła metody jest przed regułą salda, więc ona mówi.
+        var invoice = largeInvoice();
+
+        assertRefused(invoice, new BigDecimal("999999.00"), PaymentMethod.CASH, NOW, "Gotówką można zapłacić");
+    }
+
+    private static void assertRefused(Invoice invoice, BigDecimal amount, PaymentMethod method, Instant paidAt, String message) {
+        var balanceBefore = invoice.balance();
+
+        assertThatThrownBy(() -> invoice.registerPayment(amount, method, paidAt))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(message);
+        assertThat(invoice.balance()).isEqualByComparingTo(balanceBefore);
         assertThat(invoice.takeNewPayments()).isEmpty();
     }
 }

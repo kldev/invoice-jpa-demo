@@ -3,8 +3,9 @@
 # invoice-jpa-demo
 
 **Agregat faktury w Spring Boot i JPA bez leniwego ładowania, bez iloczynu kartezjańskiego i bez N+1.**
-Faktura z pozycjami, płatnościami i korektami ładowana w całości w stałej liczbie zapytań. Rejestracja płatności
-przez agregat z regułą „nie więcej niż saldo”, która trzyma także przy dwóch płatnościach naraz.
+Faktura z pozycjami, płatnościami i korektami ładowana w całości w stałej liczbie zapytań. Płatności
+przechodzą przez reguły złożone z małych walidatorów (kwota, data, gotówka do limitu, saldo), a reguła salda trzyma
+także przy dwóch płatnościach naraz.
 
 ![Java 25](https://img.shields.io/badge/Java-25-ED8B00?logo=openjdk&logoColor=white)
 ![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot&logoColor=white)
@@ -27,6 +28,8 @@ przez agregat z regułą „nie więcej niż saldo”, która trzyma także przy
 - **Równoległe płatności nie przekroczą salda.** Zapis ładuje fakturę z `PESSIMISTIC_WRITE`
   (`SELECT ... FOR NO KEY UPDATE`). Test puszcza dwie płatności po 60% salda naraz i oczekuje jednej przyjętej i
   jednej odrzuconej. Bez blokady obie przechodzą i test pada (sprawdzone).
+- **Reguły płatności to złożone walidatory z kontekstem.** `BoundValidator<Invoice, Payment>` z `bind`, `and` i `or`;
+  jedno miejsce (`InvoiceFactory`) składa przepis, a faktura tylko go stosuje. Opis wzorca niżej.
 - **Dzieci nie powtarzają kolumn nagłówka.** Przy `JOIN FETCH` uwagi faktury (ok. 900 znaków) wracałyby z każdym
   wierszem dziecka. Tu nagłówek jest czytany raz.
 
@@ -82,11 +85,11 @@ sequenceDiagram
     R->>DB: SELECT pozycje · płatności · korekty
     R-->>S: Invoice w całości
     S->>I: registerPayment
-    alt kwota większa niż saldo
-        I-->>S: OVERPAYMENT
-        S-->>C: 409 z aktualnym saldem
-    else kwota poprawna
-        I-->>S: REGISTERED
+    alt reguła odrzuca
+        I-->>S: ValidationException
+        S-->>C: 422 z komunikatem reguły · rollback
+    else wszystkie reguły przechodzą
+        I-->>S: płatność dopisana
         S->>R: save
         R->>DB: INSERT płatność
         S-->>C: 201 z nowym saldem
@@ -108,19 +111,54 @@ flowchart LR
     class a proc
 ```
 
+## Reguły płatności: walidatory z kontekstem
+
+Walidator to funkcja `T → T`: zwraca tę samą, już poprawną wartość albo rzuca `ValidationException`
+(*parse, don't validate*). Reguła, która potrzebuje kontekstu, dziedziczy po `BoundValidator<C, T>`:
+
+- `bind(faktura)` zapamiętuje kontekst i zwraca zwykły `Validator<Payment>`;
+- `and(next)` uruchamia obie reguły po kolei, druga dostaje wynik pierwszej; pierwsze odrzucenie przerywa;
+- `or(other)` uruchamia drugą tylko wtedy, gdy pierwsza rzuci `ValidationException` (innych wyjątków nie łapie);
+- złożenia same są `BoundValidator`, więc jedno `validate` na korzeniu przechodzi przez całe drzewo.
+
+| Reguła (`PaymentRules`) | Przepis |
+|---|---|
+| `AmountPositiveValidator` | kwota płatności jest dodatnia |
+| `NotBeforeIssueValidator` | płatność nie jest wcześniejsza niż wystawienie faktury |
+| `NonCashValidator` | przelew albo karta |
+| `CashUpToLimitValidator` | gotówka tylko dla faktury do limitu brutto (`invoices.cash-limit`, domyślnie 15 000,00) |
+| `NotAboveBalanceValidator` | płatność nie przekracza salda |
+
+`InvoiceFactory` to jedyne miejsce, które zna cały przepis:
+
+```java
+paymentRule = new AmountPositiveValidator()
+        .and(new NotBeforeIssueValidator())
+        .and(new NonCashValidator().or(new CashUpToLimitValidator(cashLimit)))
+        .and(new NotAboveBalanceValidator());
+```
+
+Repozytorium odtwarza fakturę przez fabrykę, a `Invoice` w konstruktorze wiąże regułę ze sobą (`paymentRule.bind(this)`).
+`registerPayment` dopisuje wynik walidacji, a nie surowe wejście. Odrzucona płatność nie zmienia faktury, serwis
+wycofuje transakcję, a API zwraca 422 z komunikatem reguły. Nowy przepis to nowa klasa w `PaymentRules` i jedna linia
+w fabryce; `Invoice` się nie zmienia. Testy pilnują kolejności: odwrócone `and` wywraca trzy z nich.
+
+> Limit gotówki to uproszczenie do przykładu, nie porada podatkowa: transakcją jest tu jedna faktura.
+
 ## API
 
 | Żądanie | Odpowiedź |
 |---|---|
 | `GET /invoices/{id}` | saldo faktury, 404 dla nieznanej |
 | `GET /invoices?fromId=1&toId=50` | strona faktur, najwyżej 200 (400 powyżej) |
-| `POST /invoices/{id}/payments` `{"amount": 100.00, "method": "Karta"}` | 201, 400 (zła kwota), 409 (nadpłata), 404 |
+| `POST /invoices/{id}/payments` `{"amount": 100.00, "method": "Karta"}` | 201; 400 bez kwoty albo z nieznaną metodą; 422, gdy odrzuci reguła; 404 |
 
 ## Struktura
 
 | Katalog | Co jest w środku |
 |---|---|
-| `src/main/java/demo/invoices/domain/` | agregat `Invoice`, wartości `InvoiceLine`, `Payment`, `Correction`, port `InvoiceRepository` |
+| `src/main/java/demo/invoices/domain/` | agregat `Invoice`, `InvoiceFactory` (składa reguły), `PaymentRules`, wartości `InvoiceLine`, `Payment`, `PaymentMethod`, `Correction`, port `InvoiceRepository` |
+| `src/main/java/demo/invoices/domain/validation/` | `Validator`, `BoundValidator` (`bind`, `and`, `or`), `ValidationException` |
 | `src/main/java/demo/invoices/persistence/` | encje `*Entity` bez asocjacji, `JpaInvoiceRepository` |
 | `src/main/java/demo/invoices/application/` | `InvoiceService` (transakcje, limit strony), `InvoiceSummary` |
 | `src/main/java/demo/invoices/web/` | `InvoiceController`, błędy jako `ProblemDetail` |
@@ -165,7 +203,7 @@ saldo 39 540,00.
 ./mvnw test
 ```
 
-14 testów: 4 reguły domeny bez bazy, 7 przypadków użycia na PostgreSQL w Testcontainers (liczba zapytań, płatności,
+25 testów: 6 kombinatorów `BoundValidator`, 9 reguł agregatu bez bazy, 7 przypadków użycia na PostgreSQL w Testcontainers (liczba zapytań, płatności,
 wyścig dwóch płatności), 3 testy HTTP. Testcontainers ładuje te same skrypty `db/init/` co compose.
 
 ## Pomiar

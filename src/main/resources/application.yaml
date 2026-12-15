@@ -1,4 +1,7 @@
 # PostgreSQL z docker-compose.yml (schemat i dane demo z db/init/).
+invoices:
+  cash-limit: "15000.00"           # gotówka tylko dla faktur do tej kwoty brutto (reguła CashUpToLimitValidator)
+
 server:
   port: 7300
 

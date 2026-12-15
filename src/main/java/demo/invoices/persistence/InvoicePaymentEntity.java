@@ -1,6 +1,7 @@
 package demo.invoices.persistence;
 
 import demo.invoices.domain.Payment;
+import demo.invoices.domain.PaymentMethod;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -30,7 +31,7 @@ class InvoicePaymentEntity {
     InvoicePaymentEntity(long invoiceId, Payment payment) {
         this.invoiceId = invoiceId;
         this.amount = payment.amount();
-        this.method = payment.method();
+        this.method = payment.method().label();
         this.paidAt = payment.paidAt();
     }
 
@@ -39,6 +40,6 @@ class InvoicePaymentEntity {
     }
 
     Payment toDomain() {
-        return new Payment(amount, method, paidAt);
+        return new Payment(amount, PaymentMethod.fromLabel(method), paidAt);
     }
 }

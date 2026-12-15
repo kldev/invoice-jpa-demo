@@ -2,6 +2,8 @@ package demo.invoices.web;
 
 import demo.invoices.application.InvoiceService;
 import demo.invoices.application.InvoiceSummary;
+import demo.invoices.domain.PaymentMethod;
+import demo.invoices.domain.validation.ValidationException;
 import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -41,18 +43,21 @@ class InvoiceController {
         if (request.amount() == null) {
             return problem(HttpStatus.BAD_REQUEST, "Podaj kwotę płatności.");
         }
-        var method = request.method() == null || request.method().isBlank() ? "Przelew" : request.method();
+        var method = request.method() == null || request.method().isBlank()
+                ? PaymentMethod.TRANSFER
+                : PaymentMethod.fromLabel(request.method());
         return service.registerPayment(id, request.amount(), method)
-                .<ResponseEntity<?>>map(outcome -> switch (outcome.result()) {
-                    case REGISTERED -> ResponseEntity.status(HttpStatus.CREATED).body(outcome.invoice());
-                    case INVALID_AMOUNT -> problem(HttpStatus.BAD_REQUEST, "Kwota musi być większa od zera.");
-                    case OVERPAYMENT -> problem(
-                            HttpStatus.CONFLICT, "Płatność przekracza saldo faktury: " + outcome.invoice().balance());
-                })
+                .<ResponseEntity<?>>map(invoice -> ResponseEntity.status(HttpStatus.CREATED).body(invoice))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     record PaymentRequest(BigDecimal amount, String method) {}
+
+    /** Reguła biznesowa odrzuciła płatność: żądanie poprawne, ale nie do wykonania dla tej faktury. */
+    @ExceptionHandler(ValidationException.class)
+    ResponseEntity<ProblemDetail> ruleViolated(ValidationException ex) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
+    }
 
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<ProblemDetail> badRequest(IllegalArgumentException ex) {

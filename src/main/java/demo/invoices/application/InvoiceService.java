@@ -1,7 +1,7 @@
 package demo.invoices.application;
 
 import demo.invoices.domain.InvoiceRepository;
-import demo.invoices.domain.PaymentResult;
+import demo.invoices.domain.PaymentMethod;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.List;
@@ -36,16 +36,16 @@ public class InvoiceService {
         return invoices.findByIdBetween(fromId, toId).stream().map(InvoiceSummary::of).toList();
     }
 
+    /**
+     * Płatność przez agregat. Reguła odrzuca ją wyjątkiem {@code ValidationException}; transakcja się wycofuje i nic nie
+     * jest zapisane. Faktura jest zablokowana do końca transakcji, więc saldo nie zmieni się w trakcie.
+     */
     @Transactional
-    public Optional<PaymentOutcome> registerPayment(long id, BigDecimal amount, String method) {
+    public Optional<InvoiceSummary> registerPayment(long id, BigDecimal amount, PaymentMethod method) {
         return invoices.findByIdForUpdate(id).map(invoice -> {
-            var result = invoice.registerPayment(amount, method, clock.instant());
-            if (result == PaymentResult.REGISTERED) {
-                invoices.save(invoice);
-            }
-            return new PaymentOutcome(result, InvoiceSummary.of(invoice));
+            invoice.registerPayment(amount, method, clock.instant());
+            invoices.save(invoice);
+            return InvoiceSummary.of(invoice);
         });
     }
-
-    public record PaymentOutcome(PaymentResult result, InvoiceSummary invoice) {}
 }

@@ -1,5 +1,8 @@
 package demo.invoices.domain;
 
+import demo.invoices.domain.validation.BoundValidator;
+import demo.invoices.domain.validation.ValidationException;
+import demo.invoices.domain.validation.Validator;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -7,8 +10,9 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Agregat faktury. Zwykła klasa Javy: nie wie nic o JPA, nie ma leniwych kolekcji ani proxy. Repozytorium
- * odtwarza ją w całości ({@link #restore}), a zmiany odbiera przez {@link #takeNewPayments()}.
+ * Agregat faktury. Zwykła klasa Javy: nie wie nic o JPA, nie ma leniwych kolekcji ani proxy. Powstaje tylko przez
+ * {@link InvoiceFactory}, która podaje regułę płatności; faktura wiąże ją ze sobą ({@code bind}) i każda płatność
+ * przechodzi przez nią, zanim trafi na listę. Zmiany repozytorium odbiera przez {@link #takeNewPayments()}.
  */
 public final class Invoice {
 
@@ -20,8 +24,10 @@ public final class Invoice {
     private final List<Payment> payments;
     private final List<Correction> corrections;
     private final List<Payment> newPayments = new ArrayList<>();
+    private final Validator<Payment> paymentValidator;
 
-    private Invoice(
+    Invoice(
+            BoundValidator<Invoice, Payment> paymentRule,
             long id,
             String number,
             String customerName,
@@ -36,32 +42,18 @@ public final class Invoice {
         this.lines = List.copyOf(lines);
         this.payments = new ArrayList<>(payments);
         this.corrections = List.copyOf(corrections);
+        this.paymentValidator = paymentRule.bind(this);
     }
 
-    /** Odtworzenie istniejącej faktury z zapisanego stanu. */
-    public static Invoice restore(
-            long id,
-            String number,
-            String customerName,
-            Instant issuedAt,
-            List<InvoiceLine> lines,
-            List<Payment> payments,
-            List<Correction> corrections) {
-        return new Invoice(id, number, customerName, issuedAt, lines, payments, corrections);
-    }
-
-    /** Reguła: kwota dodatnia i nie większa niż saldo. */
-    public PaymentResult registerPayment(BigDecimal amount, String method, Instant paidAt) {
-        if (amount.signum() <= 0) {
-            return PaymentResult.INVALID_AMOUNT;
-        }
-        if (amount.compareTo(balance()) > 0) {
-            return PaymentResult.OVERPAYMENT;
-        }
-        var payment = new Payment(amount, method, paidAt);
+    /**
+     * Rejestruje płatność albo rzuca {@link ValidationException} - wtedy faktura zostaje bez zmian. Na listę trafia
+     * wynik walidacji, a nie surowe wejście.
+     */
+    public Payment registerPayment(BigDecimal amount, PaymentMethod method, Instant paidAt) {
+        var payment = paymentValidator.validate(new Payment(amount, method, paidAt));
         payments.add(payment);
         newPayments.add(payment);
-        return PaymentResult.REGISTERED;
+        return payment;
     }
 
     public BigDecimal grossTotal() {

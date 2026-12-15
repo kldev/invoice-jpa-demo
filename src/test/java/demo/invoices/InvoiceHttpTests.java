@@ -53,9 +53,13 @@ class InvoiceHttpTests {
     @Test
     void paymentStatuses() {
         assertThat(pay(30, "{\"amount\":100.00,\"method\":\"Karta\"}").getStatusCode().value()).isEqualTo(201);
-        assertThat(pay(30, "{\"amount\":0}").getStatusCode().value()).isEqualTo(400);
         assertThat(pay(30, "{}").getStatusCode().value()).isEqualTo(400);
-        assertThat(pay(30, "{\"amount\":99999999.00}").getStatusCode().value()).isEqualTo(409);
+        assertThat(pay(30, "{\"amount\":1.00,\"method\":\"Bitcoin\"}").getStatusCode().value()).isEqualTo(400);
+        assertThat(pay(30, "{\"amount\":0}").getStatusCode().value()).isEqualTo(422);
+        assertThat(pay(30, "{\"amount\":99999999.00}").getStatusCode().value()).isEqualTo(422);
+        var cash = pay(30, "{\"amount\":10.00,\"method\":\"Gotówka\"}");
+        assertThat(cash.getStatusCode().value()).isEqualTo(422);
+        assertThat(cash.getBody()).contains("wymagany przelew albo karta");
         assertThat(pay(999999, "{\"amount\":1.00}").getStatusCode().value()).isEqualTo(404);
     }
 }

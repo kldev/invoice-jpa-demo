@@ -1,6 +1,7 @@
 package demo.invoices.persistence;
 
 import demo.invoices.domain.Invoice;
+import demo.invoices.domain.InvoiceFactory;
 import demo.invoices.domain.InvoiceRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -23,6 +24,12 @@ class JpaInvoiceRepository implements InvoiceRepository {
 
     @PersistenceContext
     private EntityManager em;
+
+    private final InvoiceFactory factory;
+
+    JpaInvoiceRepository(InvoiceFactory factory) {
+        this.factory = factory;
+    }
 
     @Override
     public Optional<Invoice> findById(long id) {
@@ -62,7 +69,7 @@ class JpaInvoiceRepository implements InvoiceRepository {
         var corrections = children(
                 InvoiceCorrectionEntity.class, ids, InvoiceCorrectionEntity::invoiceId, InvoiceCorrectionEntity::toDomain);
         return headers.stream()
-                .map(h -> Invoice.restore(
+                .map(h -> factory.restore(
                         h.id(),
                         h.number(),
                         h.customerName(),
