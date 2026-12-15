@@ -24,6 +24,21 @@ public final class PaymentRules {
         }
     }
 
+    /**
+     * Kwota w pełnych groszach: najwyżej dwa miejsca po przecinku (zera na końcu się nie liczą, 10.100 to 10,10).
+     * Bez tej reguły baza zaokrągliłaby kwotę przy zapisie: 10.005 po cichu do 10,01, a 0.001 do 0,00.
+     */
+    public static final class AmountInWholeGroszeValidator extends BoundValidator<Invoice, Payment> {
+        @Override
+        public Payment validate(Invoice invoice, Payment payment) {
+            if (payment.amount().stripTrailingZeros().scale() <= 2) {
+                return payment;
+            }
+            throw new ValidationException(
+                    "Kwota płatności musi być w pełnych groszach (podano " + payment.amount().toPlainString() + ").");
+        }
+    }
+
     /** Płatność nie może być wcześniejsza niż wystawienie faktury. */
     public static final class NotBeforeIssueValidator extends BoundValidator<Invoice, Payment> {
         @Override

@@ -78,6 +78,24 @@ class InvoiceTest {
     }
 
     @Test
+    void amountBelowOneGroszIsRefused() {
+        var invoice = smallInvoice();
+
+        assertRefused(invoice, new BigDecimal("0.001"), PaymentMethod.TRANSFER, NOW, "pełnych groszach");
+        assertRefused(invoice, new BigDecimal("10.005"), PaymentMethod.TRANSFER, NOW, "pełnych groszach");
+    }
+
+    @Test
+    void amountInWholeGroszeIsAcceptedEvenWithTrailingZeros() {
+        var invoice = smallInvoice();
+
+        invoice.registerPayment(new BigDecimal("0.01"), PaymentMethod.TRANSFER, NOW);
+        invoice.registerPayment(new BigDecimal("10.100"), PaymentMethod.TRANSFER, NOW);
+
+        assertThat(invoice.balance()).isEqualByComparingTo("169.89");
+    }
+
+    @Test
     void paymentBeforeTheInvoiceWasIssuedIsRefused() {
         assertRefused(smallInvoice(), BigDecimal.TEN, PaymentMethod.TRANSFER, ISSUED.minusSeconds(1), "wcześniejsza niż wystawienie FV/1");
     }

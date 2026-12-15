@@ -4,7 +4,7 @@
 
 **Agregat faktury w Spring Boot i JPA bez leniwego ładowania, bez iloczynu kartezjańskiego i bez N+1.**
 Faktura z pozycjami, płatnościami i korektami ładowana w całości w stałej liczbie zapytań. Płatności
-przechodzą przez reguły złożone z małych walidatorów (kwota, data, gotówka do limitu, saldo), a reguła salda trzyma
+przechodzą przez reguły złożone z małych walidatorów (kwota w pełnych groszach, data, gotówka do limitu, saldo), a reguła salda trzyma
 także przy dwóch płatnościach naraz.
 
 ![Java 25](https://img.shields.io/badge/Java-25-ED8B00?logo=openjdk&logoColor=white)
@@ -159,6 +159,7 @@ Walidator to funkcja `T → T`: zwraca tę samą, już poprawną wartość albo 
 | Reguła (`PaymentRules`) | Przepis |
 |---|---|
 | `AmountPositiveValidator` | kwota płatności jest dodatnia |
+| `AmountInWholeGroszeValidator` | kwota w pełnych groszach; bez tej reguły baza zaokrągliłaby `0.001` do `0,00` (500 z `CHECK`), a `10.005` po cichu do `10,01` |
 | `NotBeforeIssueValidator` | płatność nie jest wcześniejsza niż wystawienie faktury |
 | `NonCashValidator` | przelew albo karta |
 | `CashUpToLimitValidator` | gotówka tylko dla faktury do limitu brutto (`invoices.cash-limit`, domyślnie 15 000,00) |
@@ -168,6 +169,7 @@ Walidator to funkcja `T → T`: zwraca tę samą, już poprawną wartość albo 
 
 ```java
 paymentRule = new AmountPositiveValidator()
+        .and(new AmountInWholeGroszeValidator())
         .and(new NotBeforeIssueValidator())
         .and(new NonCashValidator().or(new CashUpToLimitValidator(cashLimit)))
         .and(new NotAboveBalanceValidator());
@@ -238,8 +240,8 @@ saldo 39 540,00.
 ./mvnw test
 ```
 
-25 testów: 6 kombinatorów `BoundValidator`, 9 reguł agregatu bez bazy, 7 przypadków użycia na PostgreSQL w Testcontainers (liczba zapytań, płatności,
-wyścig dwóch płatności), 3 testy HTTP. Testcontainers ładuje te same skrypty `db/init/` co compose.
+28 testów: 6 kombinatorów `BoundValidator`, 11 reguł agregatu bez bazy, 7 przypadków użycia na PostgreSQL w Testcontainers (liczba zapytań, płatności,
+wyścig dwóch płatności), 4 testy HTTP. Testcontainers ładuje te same skrypty `db/init/` co compose.
 
 ## Pomiar
 

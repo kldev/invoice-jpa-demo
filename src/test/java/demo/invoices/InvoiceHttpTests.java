@@ -51,6 +51,17 @@ class InvoiceHttpTests {
     }
 
     @Test
+    void paymentBelowOneGroszIsRefusedAndNothingIsSaved() {
+        var before = get("/invoices/31").getBody();
+
+        var response = pay(31, "{\"amount\":0.001}");
+
+        assertThat(response.getStatusCode().value()).isEqualTo(422);
+        assertThat(response.getBody()).contains("pełnych groszach");
+        assertThat(get("/invoices/31").getBody()).isEqualTo(before);
+    }
+
+    @Test
     void paymentStatuses() {
         assertThat(pay(30, "{\"amount\":100.00,\"method\":\"Karta\"}").getStatusCode().value()).isEqualTo(201);
         assertThat(pay(30, "{}").getStatusCode().value()).isEqualTo(400);
