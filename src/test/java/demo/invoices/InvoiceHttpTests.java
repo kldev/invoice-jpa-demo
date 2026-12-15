@@ -50,6 +50,44 @@ class InvoiceHttpTests {
         assertThat(get("/invoices?fromId=1&toId=1000").getStatusCode().value()).isEqualTo(400);
     }
 
+    private ResponseEntity<String> post(String path, String json) {
+        return client().post()
+                .uri(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(json)
+                .retrieve()
+                .onStatus(s -> true, (req, res) -> {})
+                .toEntity(String.class);
+    }
+
+    @Test
+    void createInvoice() {
+        var response = post("/invoices", """
+                {"customerName": "Nowy Klient", "remarks": "Termin 14 dni",
+                 "lines": [{"description": "Wdrożenie", "quantity": 2, "unitNetPrice": 100.00, "vatRate": 23},
+                           {"description": "Szkolenie", "quantity": 1, "unitNetPrice": 50.00, "vatRate": 8}]}""");
+
+        assertThat(response.getStatusCode().value()).isEqualTo(201);
+        assertThat(response.getBody()).contains("\"lineCount\":2", "\"grossTotal\":300.00", "\"number\":\"FV/");
+        var location = response.getHeaders().getLocation();
+        assertThat(location).isNotNull();
+        assertThat(get(location.getPath()).getBody()).isEqualTo(response.getBody());
+    }
+
+    @Test
+    void createInvoiceStatuses() {
+        assertThat(post("/invoices", "{\"customerName\": \"Klient\"}").getStatusCode().value()).isEqualTo(400);
+        assertThat(post("/invoices", """
+                {"customerName": "Klient", "lines": [{"description": "X", "quantity": 1}]}""").getStatusCode().value())
+                .isEqualTo(400);
+        assertThat(post("/invoices", """
+                {"customerName": "Klient", "lines": []}""").getStatusCode().value()).isEqualTo(422);
+        var badVat = post("/invoices", """
+                {"customerName": "Klient", "lines": [{"description": "X", "quantity": 1, "unitNetPrice": 10, "vatRate": 7}]}""");
+        assertThat(badVat.getStatusCode().value()).isEqualTo(422);
+        assertThat(badVat.getBody()).contains("Stawka VAT 7%");
+    }
+
     @Test
     void paymentBelowOneGroszIsRefusedAndNothingIsSaved() {
         var before = get("/invoices/31").getBody();

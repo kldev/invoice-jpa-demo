@@ -57,9 +57,36 @@ class JpaInvoiceRepository implements InvoiceRepository {
 
     @Override
     public void save(Invoice invoice) {
+        if (invoice.isNew()) {
+            throw new IllegalArgumentException("Nowa faktura - zapisz ją przez add.");
+        }
         for (var payment : invoice.takeNewPayments()) {
             em.persist(new InvoicePaymentEntity(invoice.id(), payment));
         }
+    }
+
+    @Override
+    public Invoice add(Invoice invoice) {
+        if (!invoice.isNew()) {
+            throw new IllegalArgumentException("Faktura " + invoice.number() + " jest już zapisana.");
+        }
+        // INSERT nagłówka od razu (IDENTITY), potem pozycje paczką JDBC; flush teraz, żeby błąd bazy
+        // (np. duplikat numeru) wyszedł w tej metodzie, a nie przy commicie.
+        var header = new InvoiceEntity(invoice.number(), invoice.customerName(), invoice.remarks(), invoice.issuedAt());
+        em.persist(header);
+        for (var line : invoice.lines()) {
+            em.persist(new InvoiceLineEntity(header.id(), line));
+        }
+        em.flush();
+        return factory.restore(
+                header.id(),
+                header.number(),
+                header.customerName(),
+                header.remarks(),
+                header.issuedAt(),
+                invoice.lines(),
+                List.of(),
+                List.of());
     }
 
     private List<Invoice> assemble(List<InvoiceEntity> headers) {
@@ -73,6 +100,7 @@ class JpaInvoiceRepository implements InvoiceRepository {
                         h.id(),
                         h.number(),
                         h.customerName(),
+                        h.remarks(),
                         h.issuedAt(),
                         lines.getOrDefault(h.id(), List.of()),
                         payments.getOrDefault(h.id(), List.of()),

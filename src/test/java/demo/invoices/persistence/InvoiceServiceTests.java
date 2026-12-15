@@ -6,11 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import demo.invoices.TestcontainersConfiguration;
 import demo.invoices.application.InvoiceService;
 import demo.invoices.application.InvoiceSummary;
+import demo.invoices.domain.InvoiceLine;
 import demo.invoices.domain.PaymentMethod;
 import demo.invoices.domain.validation.ValidationException;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -120,6 +122,63 @@ class InvoiceServiceTests {
                 assertThat(results).containsExactlyInAnyOrder("przyjęta", "odrzucona");
                 assertThat(service.summary(invoiceId).orElseThrow().balance()).isPositive();
             }
+        }
+    }
+
+    private static List<InvoiceLine> lines(int count) {
+        return java.util.stream.IntStream.rangeClosed(1, count)
+                .mapToObj(i -> new InvoiceLine("Pozycja " + i, BigDecimal.ONE, new BigDecimal("100.00"), new BigDecimal("23")))
+                .toList();
+    }
+
+    private static long sequenceOf(String number) {
+        return Long.parseLong(number.substring(number.lastIndexOf('/') + 1));
+    }
+
+    @Test
+    void createdInvoiceIsNumberedSavedAndReadBackTheSame() {
+        var created = counted(() -> service.create("Nowy Klient", "Termin 14 dni", lines(40)));
+
+        // licznik + nagłówek + nextval sekwencji pozycji + jedna paczka INSERT pozycji
+        assertThat(created.statements()).isEqualTo(4);
+        assertThat(created.value().number()).matches("FV/\\d{4}/\\d{5}");
+        assertThat(created.value().lineCount()).isEqualTo(40);
+        assertThat(created.value().grossTotal()).isEqualByComparingTo("4920.00");
+        assertThat(service.summary(created.value().invoiceId()).orElseThrow()).isEqualTo(created.value());
+    }
+
+    @Test
+    void numbersAreConsecutiveAndARefusedInvoiceDoesNotUseANumber() {
+        var first = service.create("Klient A", null, lines(1));
+        var badLine = new InvoiceLine("Zła stawka", BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("7"));
+
+        assertThatThrownBy(() -> service.create("Klient B", null, List.of(badLine))).isInstanceOf(ValidationException.class);
+        var second = service.create("Klient C", null, lines(1));
+
+        assertThat(sequenceOf(second.number())).isEqualTo(sequenceOf(first.number()) + 1);
+    }
+
+    @Test
+    void concurrentInvoicesGetDifferentConsecutiveNumbers() throws Exception {
+        try (var pool = Executors.newFixedThreadPool(4)) {
+            var start = new CountDownLatch(1);
+            Callable<String> create = () -> {
+                start.await();
+                return service.create("Równolegle", null, lines(3)).number();
+            };
+            var futures = new ArrayList<java.util.concurrent.Future<String>>();
+            for (int i = 0; i < 4; i++) {
+                futures.add(pool.submit(create));
+            }
+            start.countDown();
+            var numbers = new ArrayList<Long>();
+            for (var f : futures) {
+                numbers.add(sequenceOf(f.get()));
+            }
+
+            numbers.sort(null);
+            assertThat(numbers).doesNotHaveDuplicates();
+            assertThat(numbers.getLast() - numbers.getFirst()).isEqualTo(3);
         }
     }
 

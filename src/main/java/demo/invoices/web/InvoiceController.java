@@ -2,9 +2,11 @@ package demo.invoices.web;
 
 import demo.invoices.application.InvoiceService;
 import demo.invoices.application.InvoiceSummary;
+import demo.invoices.domain.InvoiceLine;
 import demo.invoices.domain.PaymentMethod;
 import demo.invoices.domain.validation.ValidationException;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -36,6 +38,34 @@ class InvoiceController {
     @GetMapping
     List<InvoiceSummary> list(@RequestParam(defaultValue = "1") long fromId, @RequestParam(defaultValue = "50") long toId) {
         return service.list(fromId, toId);
+    }
+
+    @PostMapping
+    ResponseEntity<?> create(@RequestBody CreateInvoiceRequest request) {
+        if (request.customerName() == null || request.lines() == null) {
+            return problem(HttpStatus.BAD_REQUEST, "Podaj nabywcę (customerName) i pozycje (lines).");
+        }
+        if (request.lines().stream().anyMatch(CreateInvoiceRequest.Line::incomplete)) {
+            return problem(
+                    HttpStatus.BAD_REQUEST, "Każda pozycja potrzebuje description, quantity, unitNetPrice i vatRate.");
+        }
+        var lines = request.lines().stream().map(CreateInvoiceRequest.Line::toDomain).toList();
+        var created = service.create(request.customerName(), request.remarks(), lines);
+        return ResponseEntity.created(URI.create("/invoices/" + created.invoiceId())).body(created);
+    }
+
+    record CreateInvoiceRequest(String customerName, String remarks, List<Line> lines) {
+
+        record Line(String description, BigDecimal quantity, BigDecimal unitNetPrice, BigDecimal vatRate) {
+
+            boolean incomplete() {
+                return description == null || quantity == null || unitNetPrice == null || vatRate == null;
+            }
+
+            InvoiceLine toDomain() {
+                return new InvoiceLine(description, quantity, unitNetPrice, vatRate);
+            }
+        }
     }
 
     @PostMapping("/{id}/payments")

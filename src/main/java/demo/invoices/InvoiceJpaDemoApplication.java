@@ -3,6 +3,7 @@ package demo.invoices;
 import demo.invoices.domain.InvoiceFactory;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.util.List;
 import org.springframework.boot.SpringApplication;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -20,9 +21,12 @@ public class InvoiceJpaDemoApplication {
         return Clock.systemUTC();
     }
 
-    /** Fabryka faktur z regułami płatności; limit gotówki z konfiguracji. */
+    /** Fabryka faktur z regułami pozycji i płatności; limity i stawki VAT z konfiguracji. */
     @Bean
-    InvoiceFactory invoiceFactory(@Value("${invoices.cash-limit}") BigDecimal cashLimit) {
-        return new InvoiceFactory(cashLimit);
+    InvoiceFactory invoiceFactory(
+            @Value("${invoices.cash-limit}") BigDecimal cashLimit,
+            @Value("${invoices.vat-rates}") List<BigDecimal> vatRates,
+            @Value("${invoices.max-lines}") int maxLines) {
+        return new InvoiceFactory(cashLimit, vatRates, maxLines);
     }
 }

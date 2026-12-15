@@ -9,12 +9,16 @@ CREATE TABLE billing.invoices (
     issued_at     timestamptz   NOT NULL
 );
 
+-- Sekwencja z krokiem 50: aplikacja rezerwuje 50 id jednym nextval i wstawia pozycje paczką JDBC
+-- (optymalizator pooled w Hibernate). Zwykła sekwencja, nie IDENTITY: tę Hibernate widzi przy ddl-auto: validate.
+CREATE SEQUENCE billing.invoice_lines_id_seq INCREMENT BY 50;
+
 CREATE TABLE billing.invoice_lines (
-    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id             bigint PRIMARY KEY DEFAULT nextval('billing.invoice_lines_id_seq'),
     invoice_id     bigint        NOT NULL REFERENCES billing.invoices ON DELETE CASCADE,
     description    varchar(500)  NOT NULL,
-    quantity       numeric(18,3) NOT NULL,
-    unit_net_price numeric(18,2) NOT NULL,
+    quantity       numeric(18,3) NOT NULL CHECK (quantity > 0),
+    unit_net_price numeric(18,2) NOT NULL CHECK (unit_net_price > 0),
     vat_rate       numeric(5,2)  NOT NULL
 );
 
@@ -33,6 +37,14 @@ CREATE TABLE billing.invoice_corrections (
     reason      varchar(1000) NOT NULL,
     gross_delta numeric(18,2) NOT NULL,
     issued_at   timestamptz   NOT NULL
+);
+
+ALTER SEQUENCE billing.invoice_lines_id_seq OWNED BY billing.invoice_lines.id;
+
+-- Numeracja faktur: ostatni wydany numer w roku. Wiersz blokowany przy wystawianiu, więc bez dziur i duplikatów.
+CREATE TABLE billing.invoice_numbering (
+    year        integer PRIMARY KEY,
+    last_number bigint  NOT NULL CHECK (last_number > 0)
 );
 
 -- Repozytorium czyta dzieci po fakturze: WHERE invoice_id IN (...).

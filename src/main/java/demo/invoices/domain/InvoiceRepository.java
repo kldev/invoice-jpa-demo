@@ -16,5 +16,9 @@ public interface InvoiceRepository {
 
     List<Invoice> findByIdBetween(long fromId, long toId);
 
+    /** Zapisuje nowe płatności istniejącej faktury. */
     void save(Invoice invoice);
+
+    /** Zapisuje nową fakturę z pozycjami i zwraca ją odtworzoną z nadanym id. */
+    Invoice add(Invoice invoice);
 }

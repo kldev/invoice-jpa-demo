@@ -8,6 +8,7 @@ import java.util.Objects;
 public record InvoiceLine(String description, BigDecimal quantity, BigDecimal unitNetPrice, BigDecimal vatRate) {
 
     public InvoiceLine {
+        Objects.requireNonNull(description);
         Objects.requireNonNull(quantity);
         Objects.requireNonNull(unitNetPrice);
         Objects.requireNonNull(vatRate);

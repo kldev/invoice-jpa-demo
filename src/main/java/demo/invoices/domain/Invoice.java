@@ -11,26 +11,31 @@ import java.util.Objects;
 
 /**
  * Agregat faktury. Zwykła klasa Javy: nie wie nic o JPA, nie ma leniwych kolekcji ani proxy. Powstaje tylko przez
- * {@link InvoiceFactory}, która podaje regułę płatności; faktura wiąże ją ze sobą ({@code bind}) i każda płatność
- * przechodzi przez nią, zanim trafi na listę. Zmiany repozytorium odbiera przez {@link #takeNewPayments()}.
+ * {@link InvoiceFactory} - nowa ({@code create}) albo odtworzona z bazy ({@code restore}). Fabryka podaje reguły pozycji
+ * i płatności; faktura wiąże je ze sobą ({@code bind}) i każda pozycja i płatność przechodzi przez regułę, zanim trafi na
+ * listę. Nowa faktura nie ma id, dopóki repozytorium jej nie zapisze.
  */
 public final class Invoice {
 
-    private final long id;
+    private final Long id;
     private final String number;
     private final String customerName;
+    private final String remarks;
     private final Instant issuedAt;
     private final List<InvoiceLine> lines;
     private final List<Payment> payments;
     private final List<Correction> corrections;
     private final List<Payment> newPayments = new ArrayList<>();
+    private final Validator<InvoiceLine> lineValidator;
     private final Validator<Payment> paymentValidator;
 
     Invoice(
+            BoundValidator<Invoice, InvoiceLine> lineRule,
             BoundValidator<Invoice, Payment> paymentRule,
-            long id,
+            Long id,
             String number,
             String customerName,
+            String remarks,
             Instant issuedAt,
             List<InvoiceLine> lines,
             List<Payment> payments,
@@ -38,11 +43,21 @@ public final class Invoice {
         this.id = id;
         this.number = Objects.requireNonNull(number);
         this.customerName = Objects.requireNonNull(customerName);
+        this.remarks = Objects.requireNonNull(remarks);
         this.issuedAt = Objects.requireNonNull(issuedAt);
-        this.lines = List.copyOf(lines);
+        this.lines = new ArrayList<>(lines);
         this.payments = new ArrayList<>(payments);
         this.corrections = List.copyOf(corrections);
+        this.lineValidator = lineRule.bind(this);
         this.paymentValidator = paymentRule.bind(this);
+    }
+
+    /**
+     * Dodaje pozycję przy wystawianiu faktury (woła tylko {@link InvoiceFactory#create}) albo rzuca
+     * {@link ValidationException}. Wystawionej faktury nie zmienia się pozycjami - do tego są korekty.
+     */
+    void addLine(InvoiceLine line) {
+        lines.add(lineValidator.validate(line));
     }
 
     /**
@@ -77,8 +92,13 @@ public final class Invoice {
         return taken;
     }
 
-    public long id() {
+    /** Id z bazy; {@code null} dla nowej, jeszcze niezapisanej faktury. */
+    public Long id() {
         return id;
+    }
+
+    public boolean isNew() {
+        return id == null;
     }
 
     public String number() {
@@ -89,12 +109,16 @@ public final class Invoice {
         return customerName;
     }
 
+    public String remarks() {
+        return remarks;
+    }
+
     public Instant issuedAt() {
         return issuedAt;
     }
 
     public List<InvoiceLine> lines() {
-        return lines;
+        return List.copyOf(lines);
     }
 
     public List<Payment> payments() {

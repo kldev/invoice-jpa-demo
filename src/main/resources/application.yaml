@@ -1,6 +1,8 @@
 # PostgreSQL z docker-compose.yml (schemat i dane demo z db/init/).
 invoices:
   cash-limit: "15000.00"           # gotówka tylko dla faktur do tej kwoty brutto (reguła CashUpToLimitValidator)
+  vat-rates: "23,8,5,0"            # dozwolone stawki VAT pozycji (reguła VatRateAllowedValidator)
+  max-lines: 200                   # najwyżej tyle pozycji na fakturze (reguła LineLimitValidator)
 
 server:
   port: 7300
@@ -19,3 +21,5 @@ spring:
     properties:
       hibernate:
         query.in_clause_parameter_padding: true  # IN (...) w kilku kształtach zamiast jednego na każdą długość listy
+        jdbc.batch_size: 50                       # pozycje nowej faktury jedną paczką INSERT
+        order_inserts: true

@@ -14,7 +14,8 @@ class InvoiceTest {
 
     private static final Instant ISSUED = Instant.parse("2026-12-01T10:00:00Z");
     private static final Instant NOW = Instant.parse("2026-12-15T10:00:00Z");
-    private static final InvoiceFactory FACTORY = new InvoiceFactory(new BigDecimal("15000.00"));
+    private static final InvoiceFactory FACTORY =
+            new InvoiceFactory(new BigDecimal("15000.00"), List.of(new BigDecimal("23"), new BigDecimal("8")), 200);
 
     // 2 × 100,00 netto + 23% = 246,00; 1 × 50,00 + 8% = 54,00; korekta -20,00; zapłacono 100,00 → saldo 180,00
     private static Invoice smallInvoice() {
@@ -22,6 +23,7 @@ class InvoiceTest {
                 1,
                 "FV/1",
                 "Klient",
+                "",
                 ISSUED,
                 List.of(
                         new InvoiceLine("A", new BigDecimal("2"), new BigDecimal("100.00"), new BigDecimal("23")),
@@ -36,6 +38,7 @@ class InvoiceTest {
                 2,
                 "FV/2",
                 "Klient",
+                "",
                 ISSUED,
                 List.of(new InvoiceLine("C", BigDecimal.ONE, new BigDecimal("20000.00"), new BigDecimal("23"))),
                 List.of(),
