@@ -12,6 +12,7 @@ także przy dwóch płatnościach naraz.
 ![Hibernate 7.4](https://img.shields.io/badge/Hibernate-7.4-59666C?logo=hibernate&logoColor=white)
 ![PostgreSQL 18](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
 ![Testcontainers](https://img.shields.io/badge/Testcontainers-2-2496ED?logo=docker&logoColor=white)
+![License MIT](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
 
@@ -214,3 +215,7 @@ Lokalnie, bez sieci między aplikacją a bazą, Ryzen 7 9700X. Mediana z 15–25
 |---|---|---|
 | jedna faktura | 4 | 1,0–1,8 ms |
 | strona 50 faktur | 4 | 4,8–7,9 ms |
+
+## Licencja
+
+[MIT](LICENSE) - invoice-jpa-demo contributors.
