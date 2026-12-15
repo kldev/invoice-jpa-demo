@@ -1,0 +1,18 @@
+# PostgreSQL z docker-compose.yml (schemat i dane demo z db/init/).
+server:
+  port: 7300
+
+spring:
+  application:
+    name: invoice-jpa-demo
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:7433/invoices
+    username: invoice
+    password: invoice-password
+  jpa:
+    open-in-view: false            # żadnego SQL poza transakcją serwisu
+    hibernate:
+      ddl-auto: validate           # schemat należy do db/init; Hibernate tylko sprawdza mapowanie przy starcie
+    properties:
+      hibernate:
+        query.in_clause_parameter_padding: true  # IN (...) w kilku kształtach zamiast jednego na każdą długość listy
