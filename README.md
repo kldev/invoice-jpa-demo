@@ -28,7 +28,8 @@ także przy dwóch płatnościach naraz.
   Ich reguły testuje `InvoiceTest` bez bazy.
 - **Równoległe płatności nie przekroczą salda.** Zapis ładuje fakturę z `PESSIMISTIC_WRITE`
   (`SELECT ... FOR NO KEY UPDATE`). Test puszcza dwie płatności po 60% salda naraz i oczekuje jednej przyjętej i
-  jednej odrzuconej. Bez blokady obie przechodzą i test pada (sprawdzone).
+  jednej odrzuconej. Bez blokady obie przechodzą i test pada (sprawdzone). Szczegóły w
+  [Blokada przy płatności](#blokada-przy-płatności).
 - **Reguły płatności to złożone walidatory z kontekstem.** `BoundValidator<Invoice, Payment>` z `bind`, `and` i `or`;
   jedno miejsce (`InvoiceFactory`) składa przepis, a faktura tylko go stosuje. Opis wzorca niżej.
 - **Dzieci nie powtarzają kolumn nagłówka.** Przy `JOIN FETCH` uwagi faktury (ok. 900 znaków) wracałyby z każdym
@@ -96,6 +97,39 @@ sequenceDiagram
         S-->>C: 201 z nowym saldem
     end
 ```
+
+### Blokada przy płatności
+
+Blokada **nie jest domyślna w JPA**. `em.find` i zapytania JPQL domyślnie niczego nie blokują (`LockModeType.NONE`),
+a blokada optymistyczna działa tylko dla encji z `@Version` i tylko przy `UPDATE` tej encji. Płatność to `INSERT` do
+innej tabeli, więc bez jawnej blokady dwie równoległe płatności widzą to samo saldo i obie przechodzą.
+
+Blokada jest ustawiona w jednym miejscu, w `JpaInvoiceRepository.findByIdForUpdate`:
+
+```java
+em.find(InvoiceEntity.class, id, LockModeType.PESSIMISTIC_WRITE)
+```
+
+Hibernate tłumaczy `PESSIMISTIC_WRITE` na SQL bazy. Na PostgreSQL to (z logu `org.hibernate.SQL`):
+
+```sql
+select ie1_0.id, ie1_0.customer_name, ie1_0.issued_at, ie1_0.number
+from billing.invoices ie1_0
+where ie1_0.id = ?
+for no key update of ie1_0
+```
+
+`FOR NO KEY UPDATE` to łagodniejsza odmiana `FOR UPDATE`: druga transakcja, która chce zablokować tę samą fakturę,
+czeka, ale wstawianie wierszy z kluczem obcym do faktury nie jest blokowane. Na SQL Serverze ten sam `LockModeType`
+dałby `WITH (UPDLOCK, HOLDLOCK, ROWLOCK)`.
+
+- **Tylko zapis.** Blokadę bierze `InvoiceService.registerPayment` (przez `findByIdForUpdate`). Odczyty (`findById`,
+  `findByIdBetween`) nie blokują.
+- **Do końca transakcji.** Blokada trwa przez całą transakcję `@Transactional` serwisu: wczytanie płatności, reguły
+  i `INSERT`. Druga płatność czyta płatności dopiero po zatwierdzeniu pierwszej, więc widzi nowe saldo.
+- **Alternatywa: blokada optymistyczna.** `@Version` na `InvoiceEntity` i `LockModeType.OPTIMISTIC_FORCE_INCREMENT`
+  (podbicie wersji faktury przy każdej płatności). Druga płatność nie czeka, tylko kończy się konfliktem, który trzeba
+  ponowić albo zwrócić klientowi jako 409. Przy płatnościach jednej faktury blokada pesymistyczna jest prostsza.
 
 ### Ładowanie strony faktur
 
